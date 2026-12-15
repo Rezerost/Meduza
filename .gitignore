@@ -1,0 +1,10 @@
+# downloaded by install.ps1
+HandBrakeCLI/
+# local state and personal data
+log.csv
+folders.txt
+quality.txt
+cpu.txt
+STOP
+_work/
+_backup/

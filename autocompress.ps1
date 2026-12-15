@@ -36,6 +36,14 @@ public static class W {
     for (int i = 0; i < 4; i++) { XS s; try { if (XInputGetState(i, out s) == 0 && s.pkt != pads[i]) { pads[i] = s.pkt; padTick = Environment.TickCount; } } catch { } }
     return Math.Min(kb, unchecked((uint)(Environment.TickCount - padTick)) / 1000.0);
   }
+  // keep the PC from sleeping while a clip is being compressed (the screen may still turn off); never on battery
+  [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint f);
+  [StructLayout(LayoutKind.Sequential)] struct SPS { public byte ac, bat, pct, r; public int life, full; }
+  [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SPS s);
+  public static void Awake(bool on) {
+    SPS s; bool battery = GetSystemPowerStatus(out s) && s.ac == 0;
+    SetThreadExecutionState(on && !battery ? 0x80000001u : 0x80000000u);   // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, or clear
+  }
   [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int s);
   public static bool FullScreen() { int s; return SHQueryUserNotificationState(out s) == 0 && (s == 2 || s == 3); }   // busy / D3D full screen
   [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);
@@ -113,20 +121,23 @@ function Convert-Clip($it, [bool]$ignoreIdle) {
     $null = $p.Handle   # keeps ExitCode readable after exit
     $p.PriorityClass = 'Idle'
     $mask = Cpu-Mask; try { $p.ProcessorAffinity = $mask } catch {}
+    [W]::Awake($true)
     $tick = 0
     while (-not $p.HasExited) {
       Start-Sleep 2; $tick++
       $m = Cpu-Mask; if ($m -ne $mask) { try { $p.ProcessorAffinity = $m; $mask = $m } catch {} }   # CPU setting changed mid-clip
+      if ($tick % 30 -eq 0) { [W]::Awake($true) }   # re-check about once a minute: a laptop may have been unplugged
       if (Test-Path $stop) { $p.Kill(); $p.WaitForExit(); throw 'STOP' }
       # mouse/keyboard checked every 2 s; the folder scan for an active recording every ~60 s
       $back = -not $ignoreIdle -and (([W]::IdleSeconds() -lt $IdleMinutes * 60) -or [W]::FullScreen() -or ($tick % 30 -eq 0 -and (Recording)))
       if ($back) {          # you came back: freeze the encode, keep its progress
-        [void][W]::NtSuspendProcess($p.Handle)
+        [void][W]::NtSuspendProcess($p.Handle); [W]::Awake($false)
         [void][W]::EmptyWorkingSet($p.Handle)   # hand its ~1 GB of RAM back while you play; Windows pages it back in on resume
         while (Busy) { if (Test-Path $stop) { [void][W]::NtResumeProcess($p.Handle); $p.Kill(); $p.WaitForExit(); throw 'STOP' }; Nap 30 }
-        [void][W]::NtResumeProcess($p.Handle)
+        [void][W]::NtResumeProcess($p.Handle); [W]::Awake($true)
       }
     }
+    [W]::Awake($false)
     if (-not (Test-Path -LiteralPath $out) -or (Get-Item -LiteralPath $out).Length -lt 1000) { Log $f 'error-no-output' $old 0 "exit $($p.ExitCode)"; return }
 
     $po = Probe $out; $vo = $po.streams | Where-Object codec_type -eq 'video' | Select-Object -First 1
@@ -151,6 +162,7 @@ function Convert-Clip($it, [bool]$ignoreIdle) {
     if ($_.Exception.Message -eq 'STOP') { throw }
     Log $f 'error' $old 0 $_.Exception.Message
   } finally {
+    [W]::Awake($false)
     if ($p -and -not $p.HasExited) { [void][W]::NtResumeProcess($p.Handle); $p.Kill(); $p.WaitForExit() }   # never leave HandBrake running
     Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
   }

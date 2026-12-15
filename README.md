@@ -10,7 +10,8 @@ In tests on 1080p and 936p clips, files came out **35-80% smaller** at VMAF 95-9
 
 - Waits until the mouse and keyboard have been untouched for 10 minutes, and Outplayed isn't recording.
 - Compresses the biggest clips first; new recordings are picked up automatically.
-- The moment you touch the PC, the encode is **frozen** (not restarted) and continues when you leave again.
+- The moment you touch the PC (mouse, keyboard, controller, or a full-screen game), the encode is **frozen** (not restarted) and continues when you leave again.
+- While a clip is being compressed, the PC is kept from going to sleep (the screen still turns off). Never on laptop battery, never while paused.
 - Audio tracks (game, mic, ...) are copied untouched, never mixed together.
 - A clip is only replaced when the new file has the same length, resolution and audio tracks **and** is at least 10% smaller. Anything else is skipped and logged.
 - Never touches clips newer than 1 hour, clips Outplayed has open, or clips it already compressed (HandBrake tags them).

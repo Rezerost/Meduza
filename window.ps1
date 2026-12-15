@@ -101,8 +101,15 @@ $toggle.Add_Click({
   else { Remove-Item $stop -ErrorAction SilentlyContinue; Enable-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue | Out-Null
          Start-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue }
   Update-View })
-$head.Controls.AddRange(@($dot, $lblState, $lblDetail, $toggle)); $form.Controls.Add($head)
-$form.Add_Shown({ $toggle.Left = $head.ClientSize.Width - $toggle.Width - 16; $pbar.Width = $prog.ClientSize.Width - 36 })
+# space saved: big number left of the Start/Stop button
+$savedBig = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Top = 8; ForeColor = [Drawing.Color]::FromArgb(46, 160, 67)
+              Font = New-Object Drawing.Font($font, 18, [Drawing.FontStyle]::Bold) }
+$savedSub = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Top = 46; ForeColor = $gray }
+function Place-Saved { $x = $toggle.Left - 28; $savedBig.Left = $x - $savedBig.Width; $savedSub.Left = $x - $savedSub.Width }
+$head.Controls.AddRange(@($dot, $lblState, $lblDetail, $toggle, $savedBig, $savedSub)); $form.Controls.Add($head)
+$form.Add_Shown({ $toggle.Left = $head.ClientSize.Width - $toggle.Width - 16; $pbar.Width = $prog.ClientSize.Width - 36; Place-Saved })
+$head.Add_Resize({ Place-Saved })
+function Size($bytes) { if ($bytes -ge 1TB) { '{0:N2} TB' -f ($bytes / 1TB) } elseif ($bytes -ge 1GB) { '{0:N1} GB' -f ($bytes / 1GB) } else { '{0:N0} MB' -f ($bytes / 1MB) } }
 
 function Set-State($color, $state, $detail, $file) {
   $dot.ForeColor = $color; $lblState.Text = $state; $lblDetail.Text = $detail; $lblDetail.Tag = $file
@@ -141,10 +148,15 @@ function Update-View {
     $all = foreach ($r in $roots) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *.mp4 -Force -ErrorAction SilentlyContinue }
     $script:left = @($all | Where-Object { $_.FullName -notmatch '\\(Recently Deleted|temp-capture)\\' -and -not $seen.ContainsKey($_.FullName.ToLower()) }).Count }
   $done = @($rows | Where-Object Status -eq 'done')
-  $saved = ($done | ForEach-Object { [double]$_.OldBytes - [double]$_.NewBytes } | Measure-Object -Sum).Sum
+  $before = [double](($done | ForEach-Object { [double]$_.OldBytes } | Measure-Object -Sum).Sum)
+  $after = [double](($done | ForEach-Object { [double]$_.NewBytes } | Measure-Object -Sum).Sum)
+  $saved = $before - $after
+  $savedBig.Text = (Size $saved) + ' saved'
+  $savedSub.Text = if ($before) { '{0} -> {1}  ({2:N0}% smaller)' -f (Size $before), (Size $after), (100 * $saved / $before) } else { 'nothing compressed yet' }
+  Place-Saved
   $checked = @($rows | ForEach-Object { $_.Path.ToLower() } | Select-Object -Unique).Count
   $total = $checked + $script:left
-  $lblStats.Text = '{0} compressed   |   {1:N1} GB saved   |   {2} skipped   |   {3} still to check' -f $done.Count, ($saved / 1GB), ($checked - $done.Count), $script:left
+  $lblStats.Text = '{0} compressed   |   {1} skipped   |   {2} still to check' -f $done.Count, ($checked - $done.Count), $script:left
   $pbar.Value = if ($total) { [math]::Min(1000, [int](1000 * $checked / $total)) } else { 0 }
   $tt.SetToolTip($pbar, ('{0:N1}% of your clips checked' -f $(if ($total) { 100 * $checked / $total } else { 0 })))
 

@@ -15,7 +15,7 @@ function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color 
 
 function Get-Workers { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -match 'autocompress\.ps1' }
 function Stop-Workers {   # ask every running worker to quit via its STOP file, wait up to 30 s
-  $dirs = Get-Workers | ForEach-Object { if ($_.CommandLine -match '-File "([^"]+)"') { Split-Path $Matches[1] } } | Select-Object -Unique
+  $dirs = Get-Workers | ForEach-Object { if ($_.CommandLine -match '-File\s+"?(.+?autocompress\.ps1)') { Split-Path $Matches[1] } } | Select-Object -Unique
   foreach ($d in $dirs) { New-Item "$d\STOP" -ItemType File -Force | Out-Null }
   for ($i = 0; $i -lt 30 -and (Get-Workers); $i++) { Start-Sleep 1 }
   foreach ($d in $dirs) { Remove-Item "$d\STOP" -ErrorAction SilentlyContinue }

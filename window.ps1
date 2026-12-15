@@ -1,4 +1,6 @@
 # Meduza control window (autocompress.ps1 does the work in the background).
+$one = New-Object Threading.Mutex($false, 'Local\MeduzaWindow')
+if (-not $one.WaitOne(0)) { [void](New-Object -ComObject WScript.Shell).AppActivate('Meduza - Outplayed clip compressor'); exit }   # already open: bring it forward
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 Add-Type @'
@@ -12,8 +14,8 @@ public static class Idle {
 
 $dir   = $PSScriptRoot
 $log   = "$dir\log.csv"; $stop = "$dir\STOP"; $task = 'Meduza'; $qFile = "$dir\quality.txt"
-$roots = @(if (Test-Path "$dir\folders.txt") { Get-Content "$dir\folders.txt" | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') } })
-if (-not $roots) { $roots = @("$env:USERPROFILE\Videos\Overwolf\Outplayed") }
+$roots = @(if (Test-Path "$dir\folders.txt") { Get-Content "$dir\folders.txt" -Encoding UTF8 | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') } })
+if (-not $roots) { $roots = @("$([Environment]::GetFolderPath('MyVideos'))\Overwolf\Outplayed") }
 $idleMin = 10; if ((Get-Content "$dir\autocompress.ps1" -Raw) -match '\$IdleMinutes\s*=\s*(\d+)') { $idleMin = [int]$Matches[1] }
 $names = @{ 'done' = 'Compressed'; 'skip-not-smaller' = "Skipped - wouldn't shrink"; 'skip-already-converted' = 'Already compressed'
             'reject-mismatch' = 'Skipped - check failed'; 'skip-no-video' = 'Skipped - no video'; 'skip-odd-fps' = 'Skipped - odd frame rate'
@@ -22,6 +24,8 @@ $font = 'Segoe UI'; $gray = [Drawing.Color]::FromArgb(110, 110, 110)
 
 function Show-InFolder($p) { if ($p -and (Test-Path -LiteralPath $p)) { Start-Process explorer.exe "/select,`"$p`"" } }
 function MB($b) { if ([double]$b -gt 0) { '{0:N1}' -f ([double]$b / 1MB) } else { '' } }
+function Frozen($id) {   # the worker freezes HandBrake while you use the PC (keyboard, mouse, controller, full-screen game)
+  try { $th = (Get-Process -Id $id -ErrorAction Stop).Threads; @($th | Where-Object WaitReason -eq 'Suspended').Count -eq $th.Count } catch { $false } }
 function Mmss($s) { '{0}:{1:00}' -f [math]::Floor($s / 60), [math]::Floor($s % 60) }
 
 # --- window -------------------------------------------------------------------------------
@@ -38,7 +42,7 @@ function Selected { if ($list.SelectedItems.Count) { $list.SelectedItems[0].Tag 
 $list.Add_DoubleClick({ Show-InFolder (Selected) })
 $menu = New-Object Windows.Forms.ContextMenuStrip
 [void]$menu.Items.Add('Show in folder', $null, { Show-InFolder (Selected) })
-[void]$menu.Items.Add('Play clip', $null, { $p = Selected; if ($p -and (Test-Path -LiteralPath $p)) { Start-Process -FilePath $p } })
+[void]$menu.Items.Add('Play clip', $null, { $p = Selected; if ($p -and (Test-Path -LiteralPath $p)) { Invoke-Item -LiteralPath $p } })
 [void]$menu.Items.Add('Copy path', $null, { $p = Selected; if ($p) { Set-Clipboard -Value $p } })
 $list.ContextMenuStrip = $menu
 $form.Controls.Add($list)
@@ -53,7 +57,9 @@ $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Top'; AutoS
 function Btn($text, $action) { $b = New-Object Windows.Forms.Button -Property @{ Text = $text; AutoSize = $true; Height = 30; FlatStyle = 'System' }
   $b.Add_Click($action); [void]$bar.Controls.Add($b); $b }
 Btn 'Open clips folder' { Start-Process explorer.exe "`"$($roots[0])`"" } | Out-Null
-Btn 'Open log' { if (Test-Path $log) { Start-Process $log } } | Out-Null
+Btn 'Open log' { if (Test-Path $log) {   # open a copy: Excel locks the file it opens, and Meduza must keep writing the real one
+  $copy = "$env:TEMP\Meduza log.csv"; Copy-Item $log $copy -Force
+  try { Invoke-Item -LiteralPath $copy -ErrorAction Stop } catch { Start-Process notepad.exe "`"$copy`"" } } } | Out-Null
 $qChoices = [ordered]@{ '18' = '18 - best'; '20' = '20 - very high'; '21' = '21 - high'; '23' = '23 - balanced'; '25' = '25 - smaller files' }
 $lblQ = New-Object Windows.Forms.Label -Property @{ Text = 'Quality:'; AutoSize = $true; Margin = '18,8,0,0' }
 $cboQ = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; Width = 150; Margin = '4,4,0,0' }
@@ -129,10 +135,14 @@ function Update-View {
   $green = [Drawing.Color]::FromArgb(46, 160, 67); $amber = [Drawing.Color]::FromArgb(219, 150, 0)
   $blue = [Drawing.Color]::FromArgb(45, 120, 210); $red = [Drawing.Color]::FromArgb(200, 55, 55)
 
+  $logRows = @(); if (Test-Path $log) { try { $logRows = @(Import-Csv $log) } catch {} }
+  $rows = @($logRows | Where-Object Path); $last = $logRows | Select-Object -Last 1
+
   if (-not $t)          { Set-State $red 'Not installed' 'The scheduled task "Meduza" is missing. Run install.ps1.' }
+  elseif (-not $worker -and -not $stopping -and $last.Status -eq 'crash') { Set-State $red 'Stopped by an error' ($last.Note + '  -  press Start to try again') }
   elseif ($stopping)    { if ($worker) { Set-State $amber 'Stopping...' 'Finishing up, the current clip is left untouched.' }
                           else { Set-State $gray 'Stopped' 'Press Start to compress clips again while the PC is idle.' } }
-  elseif ($file -and $idle -ge $need) { Set-State $green 'Compressing' ("Now: " + (Split-Path $file -Leaf)) $file }
+  elseif ($file -and -not (Frozen $hb.ProcessId)) { Set-State $green 'Compressing' ("Now: " + (Split-Path $file -Leaf)) $file }
   elseif ($file)        { Set-State $amber "Paused - you're using the PC" ("Continues " + (Split-Path $file -Leaf) + " after $idleMin min without mouse/keyboard") $file }
   elseif ($worker)      { Set-State $blue 'Waiting for idle' ("Starts after $idleMin min without mouse/keyboard  -  idle now " + (Mmss $idle)) }
   else                  { Set-State $gray 'Off' 'Press Start to turn it on.' }
@@ -142,7 +152,6 @@ function Update-View {
   $toggle.BackColor = if ($running) { $red } else { $green }
   $toggle.Enabled = [bool]$t -and -not ($stopping -and $worker)
 
-  $rows = @(); if (Test-Path $log) { try { $rows = @(Import-Csv $log | Where-Object Path) } catch {} }
   if ($script:tick++ % 30 -eq 0) {   # recount clips still to check about once a minute
     $seen = @{}; $rows | ForEach-Object { $seen[$_.Path.ToLower()] = 1 }
     $all = foreach ($r in $roots) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *.mp4 -Force -ErrorAction SilentlyContinue }
@@ -163,11 +172,11 @@ function Update-View {
   $stamp = if (Test-Path $log) { (Get-Item $log).LastWriteTime.Ticks } else { 0 }
   if ($stamp -ne $script:logStamp) {
     $script:logStamp = $stamp; $list.BeginUpdate(); $list.Items.Clear()
-    foreach ($r in ($rows | Select-Object -Last 300 | Sort-Object Time -Descending)) {
+    foreach ($r in ($logRows | Select-Object -Last 300 | Sort-Object Time -Descending)) {
       $st = if ($names[$r.Status]) { $names[$r.Status] } else { $r.Status }
       $pct = if ($r.Status -eq 'done' -and [double]$r.OldBytes -gt 0) { '{0:N0}%' -f (100 - 100 * [double]$r.NewBytes / [double]$r.OldBytes) } else { '' }
       $it = New-Object Windows.Forms.ListViewItem(([datetime]$r.Time).ToString('MMM d, HH:mm'))
-      [void]$it.SubItems.AddRange([string[]]@($st, (Split-Path $r.Path -Leaf), (MB $r.OldBytes), (MB $r.NewBytes), $pct))
+      [void]$it.SubItems.AddRange([string[]]@($st, $(if ($r.Path) { Split-Path $r.Path -Leaf } else { '(Meduza itself)' }), (MB $r.OldBytes), (MB $r.NewBytes), $pct))
       $it.Tag = $r.Path; $it.ToolTipText = $r.Path + $(if ($r.Note) { "`n" + $r.Note } else { '' })
       if ($r.Status -like 'error*' -or $r.Status -eq 'crash') { $it.ForeColor = $red } elseif ($r.Status -ne 'done') { $it.ForeColor = $gray }
       [void]$list.Items.Add($it) }

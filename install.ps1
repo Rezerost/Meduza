@@ -18,6 +18,9 @@ function Stop-Workers {   # ask every running worker to quit via its STOP file, 
   $dirs = Get-Workers | ForEach-Object { if ($_.CommandLine -match '-File\s+"?(.+?autocompress\.ps1)') { Split-Path $Matches[1] } } | Select-Object -Unique
   foreach ($d in $dirs) { New-Item "$d\STOP" -ItemType File -Force | Out-Null }
   for ($i = 0; $i -lt 30 -and (Get-Workers); $i++) { Start-Sleep 1 }
+  # still running (stuck)? end it, or the new one can't start; the clip being worked on is left untouched
+  Get-Workers | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Get-Process HandBrakeCLI -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\HandBrakeCLI\HandBrakeCLI.exe' } | Stop-Process -Force -ErrorAction SilentlyContinue
   foreach ($d in $dirs) { Remove-Item "$d\STOP" -ErrorAction SilentlyContinue }
 }
 
@@ -79,19 +82,18 @@ if (-not (Test-Path "$Dir\folders.txt")) {
   $roots = @()
   $db = Get-ChildItem "$env:APPDATA\Overwolf\cghphpbjeabdkomiphingnegihoigeggcfphdofo\media-db-backup" -Filter 'library-*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
   if ($db) {
-    $raw = [regex]::Replace((Get-Content -LiteralPath $db.FullName -Raw), '\\+u([0-9a-fA-F]{4})', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) })   # JSON escapes like & (&)
+    $raw = [regex]::Replace((Get-Content -LiteralPath $db.FullName -Raw -Encoding UTF8), '\\+u([0-9a-fA-F]{4})', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) })   # JSON escapes like & (&)
     $paths = [regex]::Matches($raw, '[A-Za-z]:\\\\[^"]*?\.mp4') | ForEach-Object { $_.Value -replace '\\+', '\' } | Select-Object -Unique
     $roots = foreach ($p in $paths) {
       if (-not (Test-Path -LiteralPath $p)) { continue }
       $up = Split-Path $p; $top = $null
       while ($up -and (Split-Path $up)) { if ((Split-Path $up -Leaf) -match 'Outplayed') { $top = $up }; $up = Split-Path $up }   # highest folder named *Outplayed*
-      if (-not $top) { $top = Split-Path (Split-Path (Split-Path $p)) }   # else <root>\<game>\<session>\clip.mp4
-      $top
+      $top   # clips outside an *Outplayed* folder are left out: never guess a folder that may hold personal videos
     }
-    $roots = @($roots | Sort-Object -Unique)
+    $roots = @($roots | Where-Object { $_ } | Sort-Object -Unique)
     $roots = @($roots | Where-Object { $r = $_; -not ($roots | Where-Object { $r -ne $_ -and $r.StartsWith("$_\") }) })   # drop folders inside another
   }
-  if (-not $roots) { $roots = @("$env:USERPROFILE\Videos\Overwolf\Outplayed") }
+  if (-not $roots) { $roots = @("$([Environment]::GetFolderPath('MyVideos'))\Overwolf\Outplayed") }   # follows a moved/OneDrive Videos folder
   @('# Folders Meduza compresses, one per line (subfolders included).') + $roots | Set-Content "$Dir\folders.txt" -Encoding utf8
   Say 'Watching:'; $roots | ForEach-Object { Say "  $_" }
   Say '  (edit folders.txt in the Meduza folder to change this)'

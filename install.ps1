@@ -1,10 +1,17 @@
-# Meduza installer: gets HandBrakeCLI (official release) if missing, sets up the background task and the shortcuts.
-#   powershell -ExecutionPolicy Bypass -File install.ps1              install or update
-#   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall   remove the task and shortcuts (clips, log and settings stay)
-param([switch]$Uninstall)
+# Meduza installer. Easiest way, paste into PowerShell:
+#   irm https://raw.githubusercontent.com/Rezerost/Meduza/main/install.ps1 | iex
+# or double-click "Install Meduza.cmd". Running it again updates Meduza in place.
+#   -Dir <folder>   install somewhere else (default: %LOCALAPPDATA%\Meduza, or the current install's folder)
+#   -Uninstall      remove the task and shortcuts (clips, log and settings stay)
+param([switch]$Uninstall, [string]$Dir)
+& {
 $ErrorActionPreference = 'Stop'
-$here = $PSScriptRoot; $task = 'Meduza'
+$ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with the progress bar on in Windows PowerShell
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$repo = 'https://raw.githubusercontent.com/Rezerost/Meduza/main'
+$task = 'Meduza'
 $links = @([Environment]::GetFolderPath('Desktop'), "$env:APPDATA\Microsoft\Windows\Start Menu\Programs") | ForEach-Object { "$_\Meduza.lnk" }
+function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
 
 function Get-Workers { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -match 'autocompress\.ps1' }
 function Stop-Workers {   # ask every running worker to quit via its STOP file, wait up to 30 s
@@ -18,49 +25,97 @@ if ($Uninstall) {
   Stop-Workers
   Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
   $links | ForEach-Object { Remove-Item $_ -ErrorAction SilentlyContinue }
-  Write-Host 'Meduza removed (task and shortcuts). Your clips, log.csv and settings were not touched.'
+  Say 'Meduza removed (task and shortcuts). Your clips, log.csv and settings were not touched.' Green
   return
 }
 
-# 1. ffprobe (part of ffmpeg) is used to check every clip before and after
-$ffprobe = (Get-Command ffprobe -ErrorAction SilentlyContinue).Source
-if (-not $ffprobe) { $ffprobe = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffprobe.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
-if (-not $ffprobe) { Write-Host 'ffmpeg is missing. Install it with:  winget install Gyan.FFmpeg   then run install.ps1 again.' -ForegroundColor Yellow; exit 1 }
+# where to install: -Dir, else the folder of an existing install (update), else %LOCALAPPDATA%\Meduza
+if (-not $Dir) {
+  $old = (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue).Actions | Select-Object -First 1
+  if ($old.Arguments -match '-File "([^"]+)\\autocompress\.ps1"') { $Dir = $Matches[1] } else { $Dir = "$env:LOCALAPPDATA\Meduza" }
+}
+New-Item -ItemType Directory -Force $Dir | Out-Null
+$Dir = (Resolve-Path -LiteralPath $Dir).Path
+Say "Installing Meduza to $Dir" Cyan
 
-# 2. HandBrakeCLI from HandBrake's official GitHub release
-if (-not (Test-Path "$here\HandBrakeCLI\HandBrakeCLI.exe")) {
+# 1. Meduza's own scripts: copied from next to this installer (ZIP download), else fetched from GitHub (one-liner)
+foreach ($f in 'autocompress.ps1', 'window.ps1', 'install.ps1') {
+  $src = if ($PSScriptRoot) { Join-Path $PSScriptRoot $f }
+  if ($src -and (Test-Path -LiteralPath $src)) {
+    if ((Resolve-Path -LiteralPath $src).Path -ne (Join-Path $Dir $f)) { Copy-Item -LiteralPath $src (Join-Path $Dir $f) -Force }
+  } else { Invoke-WebRequest "$repo/$f" -OutFile (Join-Path $Dir $f) -UseBasicParsing }
+}
+Get-ChildItem -LiteralPath $Dir -Filter *.ps1 | Unblock-File
+
+# 2. ffprobe (part of ffmpeg) checks every clip before and after
+function Find-FFprobe {
+  $p = (Get-Command ffprobe -ErrorAction SilentlyContinue).Source
+  if (-not $p) { $p = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffprobe.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+  $p
+}
+if (-not (Find-FFprobe)) {
+  $winget = (Get-Command winget -ErrorAction SilentlyContinue).Source
+  if (-not $winget -and (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe")) { $winget = "$env:LOCALAPPDATA\Microsoft\WindowsApps\winget.exe" }
+  if (-not $winget) { throw 'ffmpeg is needed but winget is missing. Install "App Installer" from the Microsoft Store, then run this again.' }
+  Say 'Installing ffmpeg with winget (one time, about 100 MB)...'
+  & $winget install --id Gyan.FFmpeg --exact --silent --accept-source-agreements --accept-package-agreements | Out-Null
+  if (-not (Find-FFprobe)) { throw 'ffmpeg install did not finish. Run:  winget install Gyan.FFmpeg   then run this installer again.' }
+}
+
+# 3. HandBrakeCLI from HandBrake's official GitHub release
+if (-not (Test-Path "$Dir\HandBrakeCLI\HandBrakeCLI.exe")) {
   $rel = Invoke-RestMethod 'https://api.github.com/repos/HandBrake/HandBrake/releases/latest' -Headers @{ 'User-Agent' = 'Meduza-installer' }
   $asset = $rel.assets | Where-Object name -match '^HandBrakeCLI-.*-win-x86_64\.zip$' | Select-Object -First 1
   if (-not $asset) { throw 'Could not find the HandBrakeCLI Windows download in the latest HandBrake release.' }
-  Write-Host "Downloading $($asset.name) ($([math]::Round($asset.size / 1MB)) MB) from github.com/HandBrake ..."
+  Say "Downloading $($asset.name) ($([math]::Round($asset.size / 1MB)) MB) from github.com/HandBrake..."
   $zip = Join-Path $env:TEMP $asset.name
   Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing
-  Expand-Archive $zip "$here\HandBrakeCLI" -Force; Remove-Item $zip
-  if (-not (Test-Path "$here\HandBrakeCLI\HandBrakeCLI.exe")) { throw 'HandBrakeCLI.exe not found after unzipping.' }
+  Expand-Archive $zip "$Dir\HandBrakeCLI" -Force; Remove-Item $zip
+  if (-not (Test-Path "$Dir\HandBrakeCLI\HandBrakeCLI.exe")) { throw 'HandBrakeCLI.exe not found after unzipping.' }
 }
 
-# 3. which folders to watch
-if (-not (Test-Path "$here\folders.txt")) {
-  @('# Folders Meduza compresses, one per line (subfolders included).', "$env:USERPROFILE\Videos\Overwolf\Outplayed") | Set-Content "$here\folders.txt" -Encoding utf8
-  Write-Host "Watching $env:USERPROFILE\Videos\Overwolf\Outplayed - edit folders.txt if your Outplayed clips are somewhere else."
+# 4. which folders to watch: where Outplayed's own library says the clips are
+if (-not (Test-Path "$Dir\folders.txt")) {
+  $roots = @()
+  $db = Get-ChildItem "$env:APPDATA\Overwolf\cghphpbjeabdkomiphingnegihoigeggcfphdofo\media-db-backup" -Filter 'library-*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if ($db) {
+    $raw = [regex]::Replace((Get-Content -LiteralPath $db.FullName -Raw), '\\+u([0-9a-fA-F]{4})', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) })   # JSON escapes like & (&)
+    $paths = [regex]::Matches($raw, '[A-Za-z]:\\\\[^"]*?\.mp4') | ForEach-Object { $_.Value -replace '\\+', '\' } | Select-Object -Unique
+    $roots = foreach ($p in $paths) {
+      if (-not (Test-Path -LiteralPath $p)) { continue }
+      $up = Split-Path $p; $top = $null
+      while ($up -and (Split-Path $up)) { if ((Split-Path $up -Leaf) -match 'Outplayed') { $top = $up }; $up = Split-Path $up }   # highest folder named *Outplayed*
+      if (-not $top) { $top = Split-Path (Split-Path (Split-Path $p)) }   # else <root>\<game>\<session>\clip.mp4
+      $top
+    }
+    $roots = @($roots | Sort-Object -Unique)
+    $roots = @($roots | Where-Object { $r = $_; -not ($roots | Where-Object { $r -ne $_ -and $r.StartsWith("$_\") }) })   # drop folders inside another
+  }
+  if (-not $roots) { $roots = @("$env:USERPROFILE\Videos\Overwolf\Outplayed") }
+  @('# Folders Meduza compresses, one per line (subfolders included).') + $roots | Set-Content "$Dir\folders.txt" -Encoding utf8
+  Say 'Watching:'; $roots | ForEach-Object { Say "  $_" }
+  Say '  (edit folders.txt in the Meduza folder to change this)'
 }
 
-# 4. background task: starts hidden at every logon, no console window
+# 5. background task: starts hidden at every logon, no console window
 Stop-Workers
-$act = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\conhost.exe" -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$here\autocompress.ps1`"" -WorkingDirectory $here
+$act = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\conhost.exe" -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$Dir\autocompress.ps1`"" -WorkingDirectory $Dir
 $me = "$env:USERDOMAIN\$env:USERNAME"
 $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName $task -Description "Compresses Outplayed clips only while the PC is idle. Folder: $here" -Action $act `
+Register-ScheduledTask -TaskName $task -Description "Compresses Outplayed clips only while the PC is idle. Folder: $Dir" -Action $act `
   -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Settings $set -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) -Force | Out-Null
 
-# 5. desktop + Start menu shortcuts to the control window
+# 6. desktop + Start menu shortcuts to the control window
 $ws = New-Object -ComObject WScript.Shell
 foreach ($l in $links) {
-  $s = $ws.CreateShortcut($l); $s.TargetPath = "$env:WINDIR\System32\conhost.exe"; $s.WorkingDirectory = $here
-  $s.Arguments = "--headless powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File `"$here\window.ps1`""
-  $s.IconLocation = "$here\HandBrakeCLI\HandBrakeCLI.exe,0"; $s.Description = 'Meduza - Outplayed clip compressor'; $s.Save()
+  $s = $ws.CreateShortcut($l); $s.TargetPath = "$env:WINDIR\System32\conhost.exe"; $s.WorkingDirectory = $Dir
+  $s.Arguments = "--headless powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File `"$Dir\window.ps1`""
+  $s.IconLocation = "$Dir\HandBrakeCLI\HandBrakeCLI.exe,0"; $s.Description = 'Meduza - Outplayed clip compressor'; $s.Save()
 }
 
-Remove-Item "$here\STOP" -ErrorAction SilentlyContinue
+Remove-Item "$Dir\STOP" -ErrorAction SilentlyContinue
 Start-ScheduledTask -TaskName $task
-Write-Host 'Meduza is installed and running. Open it from the "Meduza" shortcut on your desktop or in the Start menu.' -ForegroundColor Green
+Start-Process $links[0]
+Say 'Meduza is installed and running. It compresses clips only after 10 minutes without mouse/keyboard.' Green
+Say 'Open it any time from the "Meduza" shortcut on your desktop or in the Start menu.' Green
+}

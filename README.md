@@ -28,21 +28,30 @@ Open **Meduza** from the desktop or Start menu:
 
 ## Install
 
-Needs Windows 10/11 and Outplayed.
+Needs Windows 10/11 and Outplayed. Takes about a minute.
 
-1. Install ffmpeg (used to check every clip):
-   ```powershell
-   winget install Gyan.FFmpeg
-   ```
-2. Download this repo (Code → Download ZIP) and unzip it where it should live, e.g. `D:\Meduza`.
-3. In that folder run:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File install.ps1
-   ```
-   This downloads HandBrakeCLI from HandBrake's official GitHub release, creates a background task that starts at logon, and adds the **Meduza** shortcuts.
-4. If your Outplayed clips aren't in `%USERPROFILE%\Videos\Overwolf\Outplayed`, put the right folder(s) in `folders.txt`, one per line.
+**Option A: one line.** Press Start, type `PowerShell`, open it, paste this and press Enter:
 
-Uninstall: `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall` (your clips, log and settings stay).
+```powershell
+irm https://raw.githubusercontent.com/Rezerost/Meduza/main/install.ps1 | iex
+```
+
+**Option B: double-click.** Download **Meduza.zip** from the [latest release](https://github.com/Rezerost/Meduza/releases/latest), unzip it, and double-click **Install Meduza.cmd**.
+Windows will warn you because the file isn't code-signed: click **More info → Run anyway**.
+
+Either way the installer:
+- puts Meduza in `%LOCALAPPDATA%\Meduza`
+- installs ffmpeg with winget if you don't have it, and downloads HandBrakeCLI from HandBrake's official GitHub release
+- finds your clip folders from Outplayed's own library (saved in `folders.txt`, edit it to change)
+- starts Meduza in the background (and at every logon), adds **Meduza** shortcuts and opens the window
+
+Update: run the same line or `.cmd` again. Your settings and history are kept.
+
+Uninstall:
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Meduza\install.ps1" -Uninstall
+```
+Your clips, log and settings are not touched.
 
 ## Good to know
 

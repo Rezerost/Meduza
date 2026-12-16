@@ -11,3 +11,5 @@ _backup/
 # built by install.ps1
 Meduza.exe
 NOW
+idle.txt
+awake.txt

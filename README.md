@@ -18,16 +18,12 @@ In tests on 1080p and 936p clips, files came out **35-80% smaller** at VMAF 95-9
 
 ## The window
 
-Open **Meduza** from the desktop or Start menu:
+Open **Meduza** from the desktop or Start menu. It has a dark sidebar with four pages:
 
-- Status: waiting for idle / compressing / paused because you're using the PC / stopped
-- Start / Stop button
-- Progress: clips compressed, GB saved, clips left
-- **Folders...**: pick which folders get compressed (add / remove). Applies within a minute.
-- **Compress now**: keep compressing even while you use the PC (games included). Press it again (**Back to idle only**) to go back to waiting for idle. It turns itself off when Meduza restarts.
-- **Quality**: 18 (best) to 25 (smallest). Applies from the next clip.
-- **CPU use**: Full / Half / Light. Applies within seconds, even mid-clip.
-- List of every handled clip. Double-click to show it in its folder; right-click to play it or copy its path.
+- **Overview**: what Meduza is doing right now (compressing, paused because you're using the PC, waiting for you to step away, stopped), with **Start / Stop** and **Compress now** (keep compressing even while you use the PC, games included; press it again to go back to idle-only; it turns itself off when Meduza restarts). Below: space saved, clips compressed, clips still to check, and the latest clips.
+- **History**: every clip Meduza has looked at. Double-click to show it in its folder; right-click to play it or copy its path. **Open log** opens the full CSV.
+- **Folders**: which folders get compressed. Add or remove them; changes apply within a minute.
+- **Settings**: quality (Smallest / Balanced / High / Best), CPU use (Full / Half / Light, applies within seconds even mid-clip), how long you must be away before it starts (5 to 30 min), keep the PC awake while compressing, and start with Windows.
 
 ## Install
 
@@ -60,6 +56,6 @@ Your clips, log and settings are not touched.
 
 - **Replacing a clip is permanent.** The quality loss is small, but it is not lossless. Try it on a few clips first: `powershell -File autocompress.ps1 -File "C:\path\to\clip.mp4"` converts one clip right away.
 - Close Outplayed's player before leaving the PC; a clip that's open is skipped and retried later.
-- Files: `autocompress.ps1` (worker), `window.ps1` (window), `log.csv` (history), `folders.txt`, `quality.txt`, `cpu.txt` (settings). Create an empty `STOP` file to stop the worker.
+- Files: `autocompress.ps1` (worker), `window.ps1` (window), `log.csv` (history), `folders.txt`, `quality.txt`, `cpu.txt`, `idle.txt`, `awake.txt` (settings). Create an empty `STOP` file to stop the worker.
 
 Built on [HandBrake](https://handbrake.fr/) (GPL, downloaded at install, not bundled) and [FFmpeg](https://ffmpeg.org/).

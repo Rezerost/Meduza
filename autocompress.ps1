@@ -69,11 +69,13 @@ function Recording {   # Outplayed writes into these folders while a game is bei
   $cut = (Get-Date).AddMinutes(-3)
   [bool](Clips | Where-Object { $_.LastWriteTime -gt $cut } | Select-Object -First 1)
 }
-function Busy { -not (Test-Path $now) -and (([W]::IdleSeconds() -lt $IdleMinutes * 60) -or [W]::FullScreen() -or (Recording)) }
 function Setting($name, $default) {   # the window may be rewriting the file right now (briefly empty)
   try { $v = "$(Get-Content "$here\$name" -Raw -ErrorAction Stop)".Trim(); if ($v) { return $v } } catch {}
   $default
 }
+function IdleNeed { $m = Setting 'idle.txt' $IdleMinutes; if ("$m" -notmatch '^\d+$') { $m = $IdleMinutes }; [int]$m * 60 }   # window: "Start after I've been away for"
+function Stay-Awake { [W]::Awake((Setting 'awake.txt' 'on') -ne 'off') }   # window: "Keep PC awake while compressing"
+function Busy { -not (Test-Path $now) -and (([W]::IdleSeconds() -lt (IdleNeed)) -or [W]::FullScreen() -or (Recording)) }
 $script:later = @{}   # clips that were in use or changed: skipped until the next start
 function Nap($sec, [switch]$WakeOnNow) {   # sleep, but wake on STOP (and on "Compress now" when waiting for idle)
   for ($i = 0; $i -lt $sec -and -not (Test-Path $stop) -and -not ($WakeOnNow -and (Test-Path $now)); $i += 2) { Start-Sleep 2 } }
@@ -126,20 +128,20 @@ function Convert-Clip($it, [bool]$ignoreIdle) {
     $null = $p.Handle   # keeps ExitCode readable after exit
     $p.PriorityClass = 'Idle'
     $mask = Cpu-Mask; try { $p.ProcessorAffinity = $mask } catch {}
-    [W]::Awake($true)
+    Stay-Awake
     $tick = 0
     while (-not $p.HasExited) {
       Start-Sleep 2; $tick++
       $m = Cpu-Mask; if ($m -ne $mask) { try { $p.ProcessorAffinity = $m; $mask = $m } catch {} }   # CPU setting changed mid-clip
-      if ($tick % 30 -eq 0) { [W]::Awake($true) }   # re-check about once a minute: a laptop may have been unplugged
+      if ($tick % 30 -eq 0) { Stay-Awake }   # re-check about once a minute: a laptop may have been unplugged
       if (Test-Path $stop) { $p.Kill(); $p.WaitForExit(); throw 'STOP' }
       # mouse/keyboard checked every 2 s; the folder scan for an active recording every ~60 s
-      $back = -not $ignoreIdle -and -not (Test-Path $now) -and (([W]::IdleSeconds() -lt $IdleMinutes * 60) -or [W]::FullScreen() -or ($tick % 30 -eq 0 -and (Recording)))
+      $back = -not $ignoreIdle -and -not (Test-Path $now) -and (([W]::IdleSeconds() -lt (IdleNeed)) -or [W]::FullScreen() -or ($tick % 30 -eq 0 -and (Recording)))
       if ($back) {          # you came back: freeze the encode, keep its progress
         [void][W]::NtSuspendProcess($p.Handle); [W]::Awake($false)
         [void][W]::EmptyWorkingSet($p.Handle)   # hand its ~1 GB of RAM back while you play; Windows pages it back in on resume
         while (Busy) { if (Test-Path $stop) { [void][W]::NtResumeProcess($p.Handle); $p.Kill(); $p.WaitForExit(); throw 'STOP' }; Nap 30 -WakeOnNow }
-        [void][W]::NtResumeProcess($p.Handle); [W]::Awake($true)
+        [void][W]::NtResumeProcess($p.Handle); Stay-Awake
       }
     }
     [W]::Awake($false)

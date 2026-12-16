@@ -24,6 +24,7 @@ Open **Meduza** from the desktop or Start menu:
 - Start / Stop button
 - Progress: clips compressed, GB saved, clips left
 - **Folders...**: pick which folders get compressed (add / remove). Applies within a minute.
+- **Compress now**: keep compressing even while you use the PC (games included). Press it again (**Back to idle only**) to go back to waiting for idle. It turns itself off when Meduza restarts.
 - **Quality**: 18 (best) to 25 (smallest). Applies from the next clip.
 - **CPU use**: Full / Half / Light. Applies within seconds, even mid-clip.
 - List of every handled clip. Double-click to show it in its folder; right-click to play it or copy its path.
@@ -39,7 +40,7 @@ irm https://raw.githubusercontent.com/Rezerost/Meduza/main/install.ps1 | iex
 ```
 
 **Option B: double-click.** Download **Meduza.zip** from the [latest release](https://github.com/Rezerost/Meduza/releases/latest), unzip it, and double-click **Install Meduza.cmd**.
-Windows will warn you because the file isn't code-signed: click **More info â†’ Run anyway**.
+Windows will warn you because the file isn't code-signed: click **More info → Run anyway**.
 
 Either way the installer:
 - puts Meduza in `%LOCALAPPDATA%\Meduza`

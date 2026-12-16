@@ -139,9 +139,8 @@ function Fill-List($lv, $rows) {
     $it.Tag = $r.Path; $it.ToolTipText = $r.Path + $(if ($r.Note) { "`n" + $r.Note } else { '' })
     $it.ForeColor = if ($r.Status -like 'error*' -or $r.Status -eq 'crash') { $red } elseif ($r.Status -ne 'done') { $dimC } else { $textC }
     [void]$lv.Items.Add($it) }
-  $lv.EndUpdate(); Fit-Cols $lv   # the vertical scrollbar may have just appeared
-  if ($lv.Items.Count) { $lv.EnsureVisible(0) }   # newest clip on top, in view
-  Size-List $lv }
+  $lv.EndUpdate(); Size-List $lv   # sizing may scroll, so bring the newest clip into view after it
+  if ($lv.Items.Count) { $lv.EnsureVisible(0) } }
 function Size-List($lv) {   # list height = whole rows that fit (the dark theme draws column lines in any empty space below rows)
   if (-not $lv.Parent.Visible) { return }   # hidden pages are not laid out; Show-Page calls this again
   $avail = $lv.Parent.ClientSize.Height - $lv.Top
@@ -389,11 +388,13 @@ function Update-View {
   elseif ($stopping)    { if ($worker) { Set-State $amber 'Stopping...' 'Finishing up, the current clip is left untouched.' }
                           else { Set-State $gray 'Stopped' 'Press Start to compress clips again while the PC is idle.' } }
   elseif ($file -and -not (Frozen $hb.ProcessId)) { Set-State $green $(if ($forced) { 'Compressing (manual)' } else { 'Compressing' }) ('Now: ' + (Split-Path $file -Leaf)) $file }
-  elseif ($forced -and $worker) { Set-State $green 'Compressing (manual)' 'Picking the next clip...' }
   elseif ($file)        { Set-State $amber "Paused - you're using the PC" ('Continues ' + (Split-Path $file -Leaf) + " after $idleMin min away, or press Compress now") $file }
+  elseif ($forced -and $worker) { Set-State $green 'Compressing (manual)' 'Picking the next clip...' }
   elseif ($worker)      { Set-State $blue 'Waiting for you to step away' ("Starts after $idleMin min without input  -  idle now " + (Mmss $idle)) }
   else                  { Set-State $gray 'Off' 'Press Start to turn it on.' }
 
+  if ($forced -and $worker -and $file -and (Frozen $hb.ProcessId) -and (Get-Process -Id @($worker)[0].ProcessId -ErrorAction SilentlyContinue).StartTime -lt (Get-Item "$dir\autocompress.ps1").LastWriteTime) {
+    Set-State $amber 'Restart Meduza to use Compress now' 'Meduza is running an older version. Press Stop, then Start (the current clip starts over).' }
   $running = $worker -and -not $stopping
   $toggle.Text = if ($running) { 'Stop' } else { 'Start' }
   if ($running) { Style-Btn $toggle $red $whiteC $red } else { Style-Btn $toggle $green $whiteC $green }

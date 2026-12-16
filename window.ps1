@@ -13,7 +13,7 @@ public static class Idle {
 '@
 
 $dir   = $PSScriptRoot
-$log   = "$dir\log.csv"; $stop = "$dir\STOP"; $task = 'Meduza'; $qFile = "$dir\quality.txt"
+$log   = "$dir\log.csv"; $stop = "$dir\STOP"; $now = "$dir\NOW"; $task = 'Meduza'; $qFile = "$dir\quality.txt"
 function Roots {
   $r = @(if (Test-Path "$dir\folders.txt") { Get-Content "$dir\folders.txt" -Encoding UTF8 | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') } })
   if ($r) { $r } else { "$([Environment]::GetFolderPath('MyVideos'))\Overwolf\Outplayed" }
@@ -132,17 +132,25 @@ $toggle = New-Object Windows.Forms.Button -Property @{ Size = '120,40'; Anchor =
 $toggle.FlatAppearance.BorderSize = 0
 $toggle.Location = New-Object Drawing.Point(($head.ClientSize.Width - 136), 18)
 $toggle.Add_Click({
-  if ($toggle.Text -eq 'Stop') { New-Item $stop -ItemType File -Force | Out-Null }
+  if ($toggle.Text -eq 'Stop') { New-Item $stop -ItemType File -Force | Out-Null; Remove-Item $now -ErrorAction SilentlyContinue }
   else { Remove-Item $stop -ErrorAction SilentlyContinue; Enable-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue | Out-Null
          Start-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue }
+  Update-View })
+# manual override: compress even while the PC is in use (NOW file, read by the worker every 2 s)
+$nowBtn = New-Object Windows.Forms.Button -Property @{ Size = '130,40'; Anchor = 'Top,Right'; FlatStyle = 'Flat'; Top = 18; Visible = $false
+            Font = New-Object Drawing.Font($font, 9.5, [Drawing.FontStyle]::Bold) }
+$nowBtn.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(46, 160, 67)
+$nowBtn.Add_Click({
+  if (Test-Path $now) { Remove-Item $now -ErrorAction SilentlyContinue } else { New-Item $now -ItemType File -Force | Out-Null }
   Update-View })
 # space saved: big number left of the Start/Stop button
 $savedBig = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Top = 8; ForeColor = [Drawing.Color]::FromArgb(46, 160, 67)
               Font = New-Object Drawing.Font($font, 18, [Drawing.FontStyle]::Bold) }
 $savedSub = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Top = 46; ForeColor = $gray }
-function Place-Saved { $x = $toggle.Left - 28; $savedBig.Left = $x - $savedBig.Width; $savedSub.Left = $x - $savedSub.Width
+function Place-Saved { $nowBtn.Left = $toggle.Left - $nowBtn.Width - 10
+  $x = $(if ($nowBtn.Visible) { $nowBtn.Left } else { $toggle.Left }) - 28; $savedBig.Left = $x - $savedBig.Width; $savedSub.Left = $x - $savedSub.Width
   $lblDetail.Width = [math]::Max(150, $savedSub.Left - 24 - $lblDetail.Left) }   # long status text gets "..." instead of running under the numbers
-$head.Controls.AddRange(@($dot, $lblState, $lblDetail, $toggle, $savedBig, $savedSub)); $form.Controls.Add($head)
+$head.Controls.AddRange(@($dot, $lblState, $lblDetail, $toggle, $nowBtn, $savedBig, $savedSub)); $form.Controls.Add($head)
 $form.Add_Shown({ $toggle.Left = $head.ClientSize.Width - $toggle.Width - 16; $pbar.Width = $prog.ClientSize.Width - 36; Place-Saved })
 $head.Add_Resize({ Place-Saved })
 function Size($bytes) { if ($bytes -ge 1TB) { '{0:N2} TB' -f ($bytes / 1TB) } elseif ($bytes -ge 1GB) { '{0:N1} GB' -f ($bytes / 1GB) } else { '{0:N0} MB' -f ($bytes / 1MB) } }
@@ -161,7 +169,7 @@ function Update-View {
   $worker = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -match 'autocompress\.ps1'
   $hb = Get-CimInstance Win32_Process -Filter "Name='HandBrakeCLI.exe'" | Select-Object -First 1
   $file = if ($hb -and $hb.CommandLine -match '-i "([^"]+)"') { $Matches[1] }
-  $stopping = Test-Path $stop; $idle = [Idle]::Seconds(); $need = $idleMin * 60
+  $stopping = Test-Path $stop; $forced = Test-Path $now; $idle = [Idle]::Seconds(); $need = $idleMin * 60
   $green = [Drawing.Color]::FromArgb(46, 160, 67); $amber = [Drawing.Color]::FromArgb(219, 150, 0)
   $blue = [Drawing.Color]::FromArgb(45, 120, 210); $red = [Drawing.Color]::FromArgb(200, 55, 55)
 
@@ -172,7 +180,8 @@ function Update-View {
   elseif (-not $worker -and -not $stopping -and $last.Status -eq 'crash') { Set-State $red 'Stopped by an error' ($last.Note + '  -  press Start to try again') }
   elseif ($stopping)    { if ($worker) { Set-State $amber 'Stopping...' 'Finishing up, the current clip is left untouched.' }
                           else { Set-State $gray 'Stopped' 'Press Start to compress clips again while the PC is idle.' } }
-  elseif ($file -and -not (Frozen $hb.ProcessId)) { Set-State $green 'Compressing' ("Now: " + (Split-Path $file -Leaf)) $file }
+  elseif ($file -and -not (Frozen $hb.ProcessId)) { Set-State $green $(if ($forced) { 'Compressing (manual)' } else { 'Compressing' }) ("Now: " + (Split-Path $file -Leaf)) $file }
+  elseif ($forced -and $worker) { Set-State $green 'Compressing (manual)' 'Picking the next clip...' }
   elseif ($file)        { Set-State $amber "Paused - you're using the PC" ("Continues " + (Split-Path $file -Leaf) + " after $idleMin min without mouse/keyboard") $file }
   elseif ($worker)      { Set-State $blue 'Waiting for idle' ("Starts after $idleMin min without mouse/keyboard  -  idle now " + (Mmss $idle)) }
   else                  { Set-State $gray 'Off' 'Press Start to turn it on.' }
@@ -181,6 +190,10 @@ function Update-View {
   $toggle.Text = if ($running) { 'Stop' } else { 'Start' }
   $toggle.BackColor = if ($running) { $red } else { $green }
   $toggle.Enabled = [bool]$t -and -not ($stopping -and $worker)
+  $nowBtn.Text = if ($forced) { 'Back to idle only' } else { 'Compress now' }
+  $nowBtn.BackColor = if ($forced) { [Drawing.Color]::FromArgb(46, 160, 67) } else { 'White' }
+  $nowBtn.ForeColor = if ($forced) { 'White' } else { [Drawing.Color]::FromArgb(46, 160, 67) }
+  if ($nowBtn.Visible -ne [bool]$running) { $nowBtn.Visible = [bool]$running; Place-Saved }
 
   if ($script:tick++ % 30 -eq 0) {   # recount clips still to check about once a minute
     $seen = @{}; $rows | ForEach-Object { $seen[$_.Path.ToLower()] = 1 }

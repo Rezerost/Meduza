@@ -17,6 +17,7 @@ function Roots {
   if ($r) { $r } else { "$([Environment]::GetFolderPath('MyVideos'))\Overwolf\Outplayed" }
 }
 $cli = "$here\HandBrakeCLI\HandBrakeCLI.exe"; $log = "$here\log.csv"; $stop = "$here\STOP"; $work = "$here\_work"
+$now = "$here\NOW"   # "Compress now" in the window: work even while the PC is in use, until switched off or the next start
 $ffprobe = (Get-Command ffprobe -ErrorAction SilentlyContinue).Source
 if (-not $ffprobe) { $ffprobe = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffprobe.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
 
@@ -68,13 +69,14 @@ function Recording {   # Outplayed writes into these folders while a game is bei
   $cut = (Get-Date).AddMinutes(-3)
   [bool](Clips | Where-Object { $_.LastWriteTime -gt $cut } | Select-Object -First 1)
 }
-function Busy { ([W]::IdleSeconds() -lt $IdleMinutes * 60) -or [W]::FullScreen() -or (Recording) }
+function Busy { -not (Test-Path $now) -and (([W]::IdleSeconds() -lt $IdleMinutes * 60) -or [W]::FullScreen() -or (Recording)) }
 function Setting($name, $default) {   # the window may be rewriting the file right now (briefly empty)
   try { $v = "$(Get-Content "$here\$name" -Raw -ErrorAction Stop)".Trim(); if ($v) { return $v } } catch {}
   $default
 }
 $script:later = @{}   # clips that were in use or changed: skipped until the next start
-function Nap($sec) { for ($i = 0; $i -lt $sec -and -not (Test-Path $stop); $i += 2) { Start-Sleep 2 } }   # sleep, but wake on STOP
+function Nap($sec, [switch]$WakeOnNow) {   # sleep, but wake on STOP (and on "Compress now" when waiting for idle)
+  for ($i = 0; $i -lt $sec -and -not (Test-Path $stop) -and -not ($WakeOnNow -and (Test-Path $now)); $i += 2) { Start-Sleep 2 } }
 function Cpu-Mask {   # cpu.txt (set by the window): full / half / light -> which cores HandBrake may use
   $n = [math]::Min([Environment]::ProcessorCount, 62)
   $mode = Setting 'cpu.txt' 'full'
@@ -132,11 +134,11 @@ function Convert-Clip($it, [bool]$ignoreIdle) {
       if ($tick % 30 -eq 0) { [W]::Awake($true) }   # re-check about once a minute: a laptop may have been unplugged
       if (Test-Path $stop) { $p.Kill(); $p.WaitForExit(); throw 'STOP' }
       # mouse/keyboard checked every 2 s; the folder scan for an active recording every ~60 s
-      $back = -not $ignoreIdle -and (([W]::IdleSeconds() -lt $IdleMinutes * 60) -or [W]::FullScreen() -or ($tick % 30 -eq 0 -and (Recording)))
+      $back = -not $ignoreIdle -and -not (Test-Path $now) -and (([W]::IdleSeconds() -lt $IdleMinutes * 60) -or [W]::FullScreen() -or ($tick % 30 -eq 0 -and (Recording)))
       if ($back) {          # you came back: freeze the encode, keep its progress
         [void][W]::NtSuspendProcess($p.Handle); [W]::Awake($false)
         [void][W]::EmptyWorkingSet($p.Handle)   # hand its ~1 GB of RAM back while you play; Windows pages it back in on resume
-        while (Busy) { if (Test-Path $stop) { [void][W]::NtResumeProcess($p.Handle); $p.Kill(); $p.WaitForExit(); throw 'STOP' }; Nap 30 }
+        while (Busy) { if (Test-Path $stop) { [void][W]::NtResumeProcess($p.Handle); $p.Kill(); $p.WaitForExit(); throw 'STOP' }; Nap 30 -WakeOnNow }
         [void][W]::NtResumeProcess($p.Handle); [W]::Awake($true)
       }
     }
@@ -176,8 +178,9 @@ Get-Process HandBrakeCLI -ErrorAction SilentlyContinue | Where-Object { $_.Path 
 foreach ($r in (Roots)) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *.meduza-tmp -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }
 try {
   if ($File) { Convert-Clip (Get-Item -LiteralPath $File) $true; return }
+  Remove-Item $now -ErrorAction SilentlyContinue   # an override never carries over a restart: no surprise encodes mid-game after logon
   while (-not (Test-Path $stop)) {
-    if (Busy) { Nap 60; continue }
+    if (Busy) { Nap 60 -WakeOnNow; continue }
     $c = Next-Clip
     if (-not $c) { Nap 900; continue }   # nothing left: check for new recordings every 15 min
     Convert-Clip $c $false

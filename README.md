@@ -39,7 +39,7 @@ irm https://raw.githubusercontent.com/Rezerost/Meduza/main/install.ps1 | iex
 ```
 
 **Option B: double-click.** Download **Meduza.zip** from the [latest release](https://github.com/Rezerost/Meduza/releases/latest), unzip it, and double-click **Install Meduza.cmd**.
-Windows will warn you because the file isn't code-signed: click **More info → Run anyway**.
+Windows will warn you because the file isn't code-signed: click **More info â†’ Run anyway**.
 
 Either way the installer:
 - puts Meduza in `%LOCALAPPDATA%\Meduza`

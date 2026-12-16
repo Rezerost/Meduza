@@ -13,6 +13,7 @@ public static class Idle {
 public static class Dark {
   [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
   [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string id);
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);   // own taskbar button + icon, not PowerShell's
   public static void TitleBar(IntPtr h) { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); }   // dark title bar (Windows 10 2004+ / 11)
   public static void Scrollbars(IntPtr h, string theme = "DarkMode_Explorer") { SetWindowTheme(h, theme, null); }
 }
@@ -45,7 +46,8 @@ public class DarkMenu : ProfessionalColorTable {
 }
 '@
 
-$version = '1.3.0'
+[void][Dark]::SetCurrentProcessExplicitAppUserModelID('Rezerost.Meduza')
+$version = '1.3.2'
 $dir  = $PSScriptRoot
 $log  = "$dir\log.csv"; $stop = "$dir\STOP"; $now = "$dir\NOW"; $task = 'Meduza'
 function Roots {

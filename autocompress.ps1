@@ -11,8 +11,11 @@ $MinAgeMinutes = 60    # never touch clips newer than this (Outplayed may still 
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 # folders to watch: one per line in folders.txt (written by install.ps1), else Outplayed's default folder
-$Roots = @(if (Test-Path "$here\folders.txt") { Get-Content "$here\folders.txt" -Encoding UTF8 | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') } })
-if (-not $Roots) { $Roots = @("$([Environment]::GetFolderPath('MyVideos'))\Overwolf\Outplayed") }
+# re-read every time, so folders changed in the window apply without a restart
+function Roots {
+  $r = @(if (Test-Path "$here\folders.txt") { Get-Content "$here\folders.txt" -Encoding UTF8 | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') } })
+  if ($r) { $r } else { "$([Environment]::GetFolderPath('MyVideos'))\Overwolf\Outplayed" }
+}
 $cli = "$here\HandBrakeCLI\HandBrakeCLI.exe"; $log = "$here\log.csv"; $stop = "$here\STOP"; $work = "$here\_work"
 $ffprobe = (Get-Command ffprobe -ErrorAction SilentlyContinue).Source
 if (-not $ffprobe) { $ffprobe = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffprobe.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
@@ -60,7 +63,7 @@ function Log($path, $status, $old, $new, $note = '') {   # never throws: log.csv
   }
 }
 function Probe($f) { (& $ffprobe -v error -show_streams -show_format -of json $f 2>$null) -join '' | ConvertFrom-Json }
-function Clips { foreach ($r in $Roots) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *.mp4 -Force -ErrorAction SilentlyContinue } }
+function Clips { foreach ($r in (Roots)) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *.mp4 -Force -ErrorAction SilentlyContinue } }
 function Recording {   # Outplayed writes into these folders while a game is being recorded
   $cut = (Get-Date).AddMinutes(-3)
   [bool](Clips | Where-Object { $_.LastWriteTime -gt $cut } | Select-Object -First 1)
@@ -170,7 +173,7 @@ function Convert-Clip($it, [bool]$ignoreIdle) {
 
 # leftovers from a run that was cut off (shutdown, crash): its HandBrake and half-written files
 Get-Process HandBrakeCLI -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $cli } | Stop-Process -Force -ErrorAction SilentlyContinue
-foreach ($r in $Roots) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *.meduza-tmp -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }
+foreach ($r in (Roots)) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *.meduza-tmp -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }
 try {
   if ($File) { Convert-Clip (Get-Item -LiteralPath $File) $true; return }
   while (-not (Test-Path $stop)) {

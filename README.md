@@ -23,6 +23,7 @@ Open **Meduza** from the desktop or Start menu:
 - Status: waiting for idle / compressing / paused because you're using the PC / stopped
 - Start / Stop button
 - Progress: clips compressed, GB saved, clips left
+- **Folders...**: pick which folders get compressed (add / remove). Applies within a minute.
 - **Quality**: 18 (best) to 25 (smallest). Applies from the next clip.
 - **CPU use**: Full / Half / Light. Applies within seconds, even mid-clip.
 - List of every handled clip. Double-click to show it in its folder; right-click to play it or copy its path.
@@ -43,7 +44,7 @@ Windows will warn you because the file isn't code-signed: click **More info → 
 Either way the installer:
 - puts Meduza in `%LOCALAPPDATA%\Meduza`
 - installs ffmpeg with winget if you don't have it, and downloads HandBrakeCLI from HandBrake's official GitHub release
-- finds your clip folders from Outplayed's own library (saved in `folders.txt`, edit it to change)
+- finds your clip folders from Outplayed's own library (change them any time with **Folders...** in the window)
 - starts Meduza in the background (and at every logon), adds **Meduza** shortcuts and opens the window
 
 Update: run the same line or `.cmd` again. Your settings and history are kept.

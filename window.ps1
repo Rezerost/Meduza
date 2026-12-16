@@ -14,8 +14,10 @@ public static class Idle {
 
 $dir   = $PSScriptRoot
 $log   = "$dir\log.csv"; $stop = "$dir\STOP"; $task = 'Meduza'; $qFile = "$dir\quality.txt"
-$roots = @(if (Test-Path "$dir\folders.txt") { Get-Content "$dir\folders.txt" -Encoding UTF8 | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') } })
-if (-not $roots) { $roots = @("$([Environment]::GetFolderPath('MyVideos'))\Overwolf\Outplayed") }
+function Roots {
+  $r = @(if (Test-Path "$dir\folders.txt") { Get-Content "$dir\folders.txt" -Encoding UTF8 | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') } })
+  if ($r) { $r } else { "$([Environment]::GetFolderPath('MyVideos'))\Overwolf\Outplayed" }
+}
 $idleMin = 10; if ((Get-Content "$dir\autocompress.ps1" -Raw) -match '\$IdleMinutes\s*=\s*(\d+)') { $idleMin = [int]$Matches[1] }
 $names = @{ 'done' = 'Compressed'; 'skip-not-smaller' = "Skipped - wouldn't shrink"; 'skip-already-converted' = 'Already compressed'
             'reject-mismatch' = 'Skipped - check failed'; 'skip-no-video' = 'Skipped - no video'; 'skip-odd-fps' = 'Skipped - odd frame rate'
@@ -56,7 +58,34 @@ $form.Controls.Add($tip)
 $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Top'; AutoSize = $true; AutoSizeMode = 'GrowAndShrink'; Padding = '10,8,10,8' }
 function Btn($text, $action) { $b = New-Object Windows.Forms.Button -Property @{ Text = $text; AutoSize = $true; Height = 30; FlatStyle = 'System' }
   $b.Add_Click($action); [void]$bar.Controls.Add($b); $b }
-Btn 'Open clips folder' { Start-Process explorer.exe "`"$($roots[0])`"" } | Out-Null
+Btn 'Open clips folder' { Start-Process explorer.exe "`"$(@(Roots)[0])`"" } | Out-Null
+
+function Edit-Folders {   # choose which folders get compressed; written to folders.txt, the worker picks it up within a minute
+  $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'Folders Meduza compresses'; ClientSize = '640,330'; StartPosition = 'CenterParent'
+           FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false; Font = $form.Font }
+  $info = New-Object Windows.Forms.Label -Property @{ Location = '12,10'; Size = '616,40'
+           Text = "Every .mp4 in these folders (and their subfolders) gets compressed. Only add folders with game clips, not personal videos." }
+  $lb = New-Object Windows.Forms.ListBox -Property @{ Location = '12,54'; Size = '616,210'; HorizontalScrollbar = $true; IntegralHeight = $false }
+  foreach ($r in (Roots)) { [void]$lb.Items.Add($r) }
+  function DBtn($text, $x, $w, $action) { $b = New-Object Windows.Forms.Button -Property @{ Text = $text; Location = "$x,280"; Size = "$w,34"; FlatStyle = 'System' }
+    $b.Add_Click($action); $dlg.Controls.Add($b); $b }
+  DBtn 'Add folder...' 12 120 {
+    $fb = New-Object Windows.Forms.FolderBrowserDialog -Property @{ Description = 'Pick a folder with Outplayed clips'; ShowNewFolderButton = $false }
+    if ($fb.ShowDialog($dlg) -eq 'OK') {
+      $p = $fb.SelectedPath.TrimEnd('\')
+      if ($p.Length -le 3) { [void][Windows.Forms.MessageBox]::Show($dlg, 'Pick a folder, not a whole drive.', 'Meduza') }
+      elseif (-not ($lb.Items | Where-Object { $_ -eq $p })) { [void]$lb.Items.Add($p) } } } | Out-Null
+  $rm = DBtn 'Remove' 140 90 { if ($lb.SelectedIndex -ge 0) { $lb.Items.RemoveAt($lb.SelectedIndex) } }
+  DBtn 'Cancel' 528 100 { $dlg.Close() } | Out-Null
+  DBtn 'Save' 420 100 {
+    if (-not $lb.Items.Count) { [void][Windows.Forms.MessageBox]::Show($dlg, 'Add at least one folder.', 'Meduza'); return }
+    @('# Folders Meduza compresses, one per line (subfolders included).') + @($lb.Items) | Set-Content "$dir\folders.txt" -Encoding UTF8
+    $script:tick = 0   # recount "still to check" right away
+    $dlg.Close() } | Out-Null
+  $dlg.Controls.AddRange(@($info, $lb))
+  [void]$dlg.ShowDialog($form)
+}
+Btn 'Folders...' { Edit-Folders } | Out-Null
 Btn 'Open log' { if (Test-Path $log) {   # open a copy: Excel locks the file it opens, and Meduza must keep writing the real one
   $copy = "$env:TEMP\Meduza log.csv"; Copy-Item $log $copy -Force
   try { Invoke-Item -LiteralPath $copy -ErrorAction Stop } catch { Start-Process notepad.exe "`"$copy`"" } } } | Out-Null
@@ -96,7 +125,7 @@ $prog.Controls.AddRange(@($lblStats, $pbar)); $form.Controls.Add($prog)
 $head = New-Object Windows.Forms.Panel -Property @{ Dock = 'Top'; Height = 76; BackColor = 'White' }
 $dot = New-Object Windows.Forms.Label -Property @{ Text = [char]0x25CF; AutoSize = $true; Location = '14,10'; Font = New-Object Drawing.Font($font, 18) }
 $lblState = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Location = '44,14'; Font = New-Object Drawing.Font($font, 13, [Drawing.FontStyle]::Bold) }
-$lblDetail = New-Object Windows.Forms.LinkLabel -Property @{ AutoSize = $true; Location = '46,46'; ForeColor = $gray; LinkBehavior = 'HoverUnderline' }
+$lblDetail = New-Object Windows.Forms.LinkLabel -Property @{ AutoSize = $false; AutoEllipsis = $true; Location = '46,46'; Size = '400,20'; ForeColor = $gray; LinkBehavior = 'HoverUnderline' }
 $lblDetail.Add_LinkClicked({ Show-InFolder $lblDetail.Tag })
 $toggle = New-Object Windows.Forms.Button -Property @{ Size = '120,40'; Anchor = 'Top,Right'; FlatStyle = 'Flat'; ForeColor = 'White'
             Font = New-Object Drawing.Font($font, 10.5, [Drawing.FontStyle]::Bold) }
@@ -111,7 +140,8 @@ $toggle.Add_Click({
 $savedBig = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Top = 8; ForeColor = [Drawing.Color]::FromArgb(46, 160, 67)
               Font = New-Object Drawing.Font($font, 18, [Drawing.FontStyle]::Bold) }
 $savedSub = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Top = 46; ForeColor = $gray }
-function Place-Saved { $x = $toggle.Left - 28; $savedBig.Left = $x - $savedBig.Width; $savedSub.Left = $x - $savedSub.Width }
+function Place-Saved { $x = $toggle.Left - 28; $savedBig.Left = $x - $savedBig.Width; $savedSub.Left = $x - $savedSub.Width
+  $lblDetail.Width = [math]::Max(150, $savedSub.Left - 24 - $lblDetail.Left) }   # long status text gets "..." instead of running under the numbers
 $head.Controls.AddRange(@($dot, $lblState, $lblDetail, $toggle, $savedBig, $savedSub)); $form.Controls.Add($head)
 $form.Add_Shown({ $toggle.Left = $head.ClientSize.Width - $toggle.Width - 16; $pbar.Width = $prog.ClientSize.Width - 36; Place-Saved })
 $head.Add_Resize({ Place-Saved })
@@ -154,7 +184,7 @@ function Update-View {
 
   if ($script:tick++ % 30 -eq 0) {   # recount clips still to check about once a minute
     $seen = @{}; $rows | ForEach-Object { $seen[$_.Path.ToLower()] = 1 }
-    $all = foreach ($r in $roots) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *.mp4 -Force -ErrorAction SilentlyContinue }
+    $all = foreach ($r in (Roots)) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *.mp4 -Force -ErrorAction SilentlyContinue }
     $script:left = @($all | Where-Object { $_.FullName -notmatch '\\(Recently Deleted|temp-capture)\\' -and -not $seen.ContainsKey($_.FullName.ToLower()) }).Count }
   $done = @($rows | Where-Object Status -eq 'done')
   $before = [double](($done | ForEach-Object { [double]$_.OldBytes } | Measure-Object -Sum).Sum)

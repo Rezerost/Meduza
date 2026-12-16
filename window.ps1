@@ -33,7 +33,7 @@ function Mmss($s) { '{0}:{1:00}' -f [math]::Floor($s / 60), [math]::Floor($s % 6
 # --- window -------------------------------------------------------------------------------
 $form = New-Object Windows.Forms.Form -Property @{ Text = 'Meduza - Outplayed clip compressor'; Size = '920,600'; MinimumSize = '760,440'
           StartPosition = 'CenterScreen'; Font = New-Object Drawing.Font($font, 9.5); BackColor = [Drawing.Color]::FromArgb(245, 246, 248) }
-try { $form.Icon = [Drawing.Icon]::ExtractAssociatedIcon("$dir\HandBrakeCLI\HandBrakeCLI.exe") } catch {}
+try { $form.Icon = New-Object Drawing.Icon "$dir\meduza.ico" } catch { try { $form.Icon = [Drawing.Icon]::ExtractAssociatedIcon("$dir\HandBrakeCLI\HandBrakeCLI.exe") } catch {} }
 
 # clip list (fills the rest of the window)
 $list = New-Object Windows.Forms.ListView -Property @{ View = 'Details'; FullRowSelect = $true; Dock = 'Fill'; HideSelection = $false

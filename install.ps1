@@ -42,7 +42,7 @@ $Dir = (Resolve-Path -LiteralPath $Dir).Path
 Say "Installing Meduza to $Dir" Cyan
 
 # 1. Meduza's own scripts: copied from next to this installer (ZIP download), else fetched from GitHub (one-liner)
-foreach ($f in 'autocompress.ps1', 'window.ps1', 'install.ps1') {
+foreach ($f in 'autocompress.ps1', 'window.ps1', 'install.ps1', 'Meduza.cs', 'meduza.ico') {
   $src = if ($PSScriptRoot) { Join-Path $PSScriptRoot $f }
   if ($src -and (Test-Path -LiteralPath $src)) {
     if ((Resolve-Path -LiteralPath $src).Path -ne (Join-Path $Dir $f)) { Copy-Item -LiteralPath $src (Join-Path $Dir $f) -Force }
@@ -107,12 +107,21 @@ $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -Allo
 Register-ScheduledTask -TaskName $task -Description "Compresses Outplayed clips only while the PC is idle. Folder: $Dir" -Action $act `
   -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Settings $set -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) -Force | Out-Null
 
-# 6. desktop + Start menu shortcuts to the control window
+# 6. Meduza.exe (opens the window) built with the C# compiler that ships with Windows; shortcuts fall back to conhost if that fails
+$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$exe = "$Dir\Meduza.exe"
+if ((Test-Path $csc) -and -not (Get-Process -Name Meduza -ErrorAction SilentlyContinue | Where-Object Path -eq $exe)) {
+  & $csc /nologo /target:winexe /optimize+ /reference:System.Windows.Forms.dll "/win32icon:$Dir\meduza.ico" "/out:$exe" "$Dir\Meduza.cs" | Out-Null
+}
+
+# 7. desktop + Start menu shortcuts to the control window
 $ws = New-Object -ComObject WScript.Shell
 foreach ($l in $links) {
-  $s = $ws.CreateShortcut($l); $s.TargetPath = "$env:WINDIR\System32\conhost.exe"; $s.WorkingDirectory = $Dir
-  $s.Arguments = "--headless powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File `"$Dir\window.ps1`""
-  $s.IconLocation = "$Dir\HandBrakeCLI\HandBrakeCLI.exe,0"; $s.Description = 'Meduza - Outplayed clip compressor'; $s.Save()
+  $s = $ws.CreateShortcut($l); $s.WorkingDirectory = $Dir
+  if (Test-Path $exe) { $s.TargetPath = $exe; $s.Arguments = ''; $s.IconLocation = "$exe,0" }
+  else { $s.TargetPath = "$env:WINDIR\System32\conhost.exe"; $s.IconLocation = "$Dir\meduza.ico,0"
+         $s.Arguments = "--headless powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File `"$Dir\window.ps1`"" }
+  $s.Description = 'Meduza - Outplayed clip compressor'; $s.Save()
 }
 
 Remove-Item "$Dir\STOP" -ErrorAction SilentlyContinue

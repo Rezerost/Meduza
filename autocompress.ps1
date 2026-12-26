@@ -181,6 +181,7 @@ foreach ($r in (Roots)) { Get-ChildItem -LiteralPath $r -Recurse -File -Filter *
 try {
   if ($File) { Convert-Clip (Get-Item -LiteralPath $File) $true; return }
   Remove-Item $now -ErrorAction SilentlyContinue   # an override never carries over a restart: no surprise encodes mid-game after logon
+  Remove-Item $stop -ErrorAction SilentlyContinue  # nor does Stop: it ends this run; staying off at logon is the "Start with Windows" setting
   while (-not (Test-Path $stop)) {
     if (Busy) { Nap 60 -WakeOnNow; continue }
     $c = Next-Clip

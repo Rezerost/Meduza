@@ -47,7 +47,7 @@ public class DarkMenu : ProfessionalColorTable {
 '@
 
 [void][Dark]::SetCurrentProcessExplicitAppUserModelID('Rezerost.Meduza')
-$version = '1.3.2'
+$version = '1.3.3'
 $dir  = $PSScriptRoot
 $log  = "$dir\log.csv"; $stop = "$dir\STOP"; $now = "$dir\NOW"; $task = 'Meduza'
 function Roots {
